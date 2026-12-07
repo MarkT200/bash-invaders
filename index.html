@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BASH INVADERS</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0a0a; color: #f2f2f2; font-family: 'Courier New', monospace; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { position: relative; width: min(96vw, 800px); border: 2px solid #f2f2f2; }
+  canvas { display: block; width: 100%; height: auto; background: #0a0a0a; }
+  #wrap::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(255,255,255,.04) 0 1px, transparent 1px 4px); }
+  #in { position: fixed; left: -999px; top: 0; opacity: 0; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="800" height="500"></canvas></div>
+<input id="in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), inp = document.getElementById('in');
+const W = cv.width, H = cv.height, GROUND = H - 64;
+const FONT = '22px "Courier New", monospace';
+const WORDS = ['ls','cd','pwd','cat','grep','chmod','chown','sudo','mkdir','touch','echo','ping','curl','ssh',
+  'git','docker','kill','top','htop','tar','nano','vim','awk','sed','find','sort','uniq','man','bash','exit',
+  'clear','history','alias','export','whoami','netstat','nginx','python','node','npm','commit','rebase',
+  'merge','push','pull','stash','branch','checkout','compose','kernel','daemon','socket','packet','router'];
+
+let state = 'start', words = [], buf = '', score = 0, lives = 5, level = 1, kills = 0;
+let spawnT = 0, last = 0, best = 0, flash = 0;
+try { best = +localStorage.getItem('bash-invaders-best') || 0; } catch (e) {}
+
+function reset() {
+  words = []; buf = ''; inp.value = ''; score = 0; lives = 5; level = 1; kills = 0; spawnT = 0; flash = 0;
+  state = 'play';
+}
+
+function spawn() {
+  const t = WORDS[Math.random() * WORDS.length | 0];
+  ctx.font = FONT;
+  const w = ctx.measureText(t).width;
+  words.push({ t, w, x: 20 + Math.random() * (W - w - 40), y: -10, v: 26 + level * 9 + Math.random() * 14 });
+}
+
+function target() {
+  if (!buf) return null;
+  let best = null;
+  for (const w of words) if (w.t.startsWith(buf) && (!best || w.y > best.y)) best = w;
+  return best;
+}
+
+function check() {
+  if (state !== 'play') return;
+  buf = inp.value.toLowerCase().replace(/[^a-z-]/g, '');
+  if (!buf) return;
+  const t = target();
+  if (!t) { buf = ''; inp.value = ''; return; }
+  if (t.t === buf) {
+    words.splice(words.indexOf(t), 1);
+    score += buf.length * 10 * level;
+    kills++;
+    if (kills % 10 === 0) level++;
+    buf = ''; inp.value = '';
+  }
+}
+
+function end() {
+  state = 'over';
+  if (score > best) { best = score; try { localStorage.setItem('bash-invaders-best', best); } catch (e) {} }
+}
+
+function update(dt) {
+  if (state !== 'play') return;
+  spawnT += dt;
+  if (spawnT > Math.max(0.55, 2.0 - level * 0.14)) { spawnT = 0; spawn(); }
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    w.y += w.v * dt;
+    if (w.y > GROUND) { words.splice(i, 1); lives--; flash = 0.25; buf = ''; inp.value = ''; if (lives <= 0) end(); }
+  }
+  if (flash > 0) flash -= dt;
+}
+
+function center(text, y, size, color) {
+  ctx.font = size + 'px "Courier New", monospace'; ctx.fillStyle = color || '#f2f2f2';
+  ctx.textAlign = 'center'; ctx.fillText(text, W / 2, y); ctx.textAlign = 'left';
+}
+
+function draw(now) {
+  ctx.fillStyle = flash > 0 ? '#f2f2f2' : '#0a0a0a';
+  ctx.fillRect(0, 0, W, H);
+  const inv = flash > 0;
+
+  if (state === 'start') {
+    center('BASH INVADERS', 190, 44);
+    center('type the commands before they hit the ground', 240, 18, '#9a9a9a');
+    center('[ press ENTER or tap to start ]', 310, 20);
+    if (best) center('best: ' + best, 350, 16, '#9a9a9a');
+    return;
+  }
+
+  const t = target();
+  ctx.font = FONT; ctx.textBaseline = 'top';
+  for (const w of words) {
+    if (w === t) {
+      const mw = ctx.measureText(buf).width;
+      ctx.fillStyle = '#f2f2f2'; ctx.fillRect(w.x - 2, w.y - 2, mw + 4, 28);
+      ctx.fillStyle = '#0a0a0a'; ctx.fillText(buf, w.x, w.y);
+      ctx.fillStyle = '#f2f2f2'; ctx.fillText(w.t.slice(buf.length), w.x + mw, w.y);
+    } else {
+      ctx.fillStyle = inv ? '#0a0a0a' : '#9a9a9a'; ctx.fillText(w.t, w.x, w.y);
+    }
+  }
+  ctx.textBaseline = 'alphabetic';
+
+  ctx.fillStyle = inv ? '#0a0a0a' : '#f2f2f2';
+  ctx.fillRect(0, GROUND, W, 2);
+  ctx.font = '20px "Courier New", monospace';
+  ctx.fillText('$ ' + buf + (Math.floor(now / 450) % 2 ? '_' : ' '), 20, GROUND + 38);
+  ctx.textAlign = 'right';
+  ctx.fillText('LVL ' + level + '  SCORE ' + score + '  HP ' + '#'.repeat(Math.max(lives, 0)), W - 20, GROUND + 38);
+  ctx.textAlign = 'left';
+
+  if (state === 'over') {
+    ctx.fillStyle = 'rgba(10,10,10,.88)'; ctx.fillRect(0, 0, W, H);
+    center('SEGMENTATION FAULT', 190, 40);
+    center('score: ' + score + '   best: ' + best, 240, 20, '#9a9a9a');
+    center('[ press ENTER or tap to restart ]', 310, 20);
+  }
+}
+
+function loop(now) {
+  const dt = Math.min((now - last) / 1000 || 0, 0.05); last = now;
+  update(dt); draw(now);
+  requestAnimationFrame(loop);
+}
+
+inp.addEventListener('input', check);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && state !== 'play') { reset(); inp.focus(); }
+  if (e.key === 'Escape') { buf = ''; inp.value = ''; }
+  if (state === 'play' && document.activeElement !== inp) inp.focus();
+});
+cv.addEventListener('click', () => { if (state !== 'play') reset(); inp.focus(); });
+inp.focus();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
